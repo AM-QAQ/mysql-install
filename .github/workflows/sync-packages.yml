@@ -2,8 +2,8 @@ name: 同步 MySQL 官方安装包
 
 on:
   schedule:
-    # 每周一 02:00 UTC = 北京时间 10:00
-    - cron: '0 2 * * 1'
+    # 每两周（每月 1 日、15 日北京时间 10:00）检查官方版本
+    - cron: '0 2 1,15 * *'
   workflow_dispatch:
     inputs:
       force:
@@ -90,7 +90,7 @@ jobs:
               echo "exists=true" >> "$GITHUB_OUTPUT"
               echo "skip=false" >> "$GITHUB_OUTPUT"
             else
-              echo "Release $TAG 已存在，本次跳过"
+              echo "Release $TAG 已存在：No new version; skipping download（官方无新版本，跳过下载）"
               echo "skip=true" >> "$GITHUB_OUTPUT"
             fi
           else
