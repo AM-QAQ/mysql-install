@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # MySQL Docker 一键安装（Linux / macOS）
-# 远程执行: curl -fsSL https://raw.githubusercontent.com/<owner>/mysql-install/main/scripts/install-docker.sh | bash
+# 远程执行: curl -fsSL https://raw.githubusercontent.com/AM-QAQ/mysql-install/main/scripts/install-docker.sh | bash
 # 可选环境变量: MYSQL_PORT MYSQL_ROOT_PASSWORD MYSQL_DATABASE MYSQL_IMAGE MYSQL_DOCKER_DIR DOCKER_MIRROR
 main() {
   set -euo pipefail
@@ -14,8 +14,8 @@ main() {
   info() { printf '\033[1;32m[MySQL]\033[0m %s\n' "$*"; }
   die()  { printf '\033[1;31m[MySQL] 错误:\033[0m %s\n' "$*" >&2; exit 1; }
 
-  command -v docker >/dev/null 2>&1 || die "未检测到 docker。请先安装 Docker：参见 docker-install 仓库（https://github.com/<owner>/docker-install）"
-  docker compose version >/dev/null 2>&1 || die "未检测到 docker compose。请先安装 Docker Compose：参见 docker-install 仓库（https://github.com/<owner>/docker-install）"
+  command -v docker >/dev/null 2>&1 || die "未检测到 docker。请先安装 Docker：参见 docker-install 仓库（https://github.com/AM-QAQ/docker-install）"
+  docker compose version >/dev/null 2>&1 || die "未检测到 docker compose。请先安装 Docker Compose：参见 docker-install 仓库（https://github.com/AM-QAQ/docker-install）"
   docker info >/dev/null 2>&1 || die "Docker 未运行或当前用户无权限。请先启动 Docker（macOS 请打开 Docker Desktop），Linux 可执行: sudo usermod -aG docker $USER 后重新登录"
 
   # 可选：配置 Docker 国内镜像加速，例如 DOCKER_MIRROR=https://docker.m.daocloud.io

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MySQL 原生一键安装（Linux / macOS）
-# Linux : curl -fsSL https://raw.githubusercontent.com/<owner>/mysql-install/main/scripts/install.sh | sudo bash
-# macOS : curl -fsSL https://raw.githubusercontent.com/<owner>/mysql-install/main/scripts/install.sh | bash
+# Linux : curl -fsSL https://raw.githubusercontent.com/AM-QAQ/mysql-install/main/scripts/install.sh | sudo bash
+# macOS : curl -fsSL https://raw.githubusercontent.com/AM-QAQ/mysql-install/main/scripts/install.sh | bash
 # 可选环境变量: MYSQL_ROOT_PASSWORD（默认 mysql123456）  USE_MIRROR=0 关闭国内镜像加速（默认开启，使用清华 TUNA 镜像）
 main() {
   set -euo pipefail

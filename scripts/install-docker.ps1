@@ -1,5 +1,5 @@
 # MySQL Docker 一键安装（Windows）
-# 远程执行: irm https://raw.githubusercontent.com/<owner>/mysql-install/main/scripts/install-docker.ps1 | iex
+# 远程执行: irm https://raw.githubusercontent.com/AM-QAQ/mysql-install/main/scripts/install-docker.ps1 | iex
 # 可选环境变量见下方默认值；如需 Docker 镜像加速，请在 Docker Desktop 设置中配置
 & {
   $ErrorActionPreference = 'Stop'
@@ -15,10 +15,10 @@
   $workdir = if ($env:MYSQL_DOCKER_DIR) { $env:MYSQL_DOCKER_DIR } else { Join-Path $HOME 'mysql-docker' }
 
   if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    Die '未检测到 docker。请先安装 Docker Desktop：参见 docker-install 仓库（https://github.com/<owner>/docker-install）'
+    Die '未检测到 docker。请先安装 Docker Desktop：参见 docker-install 仓库（https://github.com/AM-QAQ/docker-install）'
   }
   docker compose version *> $null
-  if ($LASTEXITCODE -ne 0) { Die '未检测到 docker compose。请先安装 Docker Desktop：参见 docker-install 仓库（https://github.com/<owner>/docker-install）' }
+  if ($LASTEXITCODE -ne 0) { Die '未检测到 docker compose。请先安装 Docker Desktop：参见 docker-install 仓库（https://github.com/AM-QAQ/docker-install）' }
   docker info *> $null
   if ($LASTEXITCODE -ne 0) { Die 'Docker 未运行。请先启动 Docker Desktop，待其显示运行中后再执行本脚本' }
 

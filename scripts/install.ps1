@@ -1,5 +1,5 @@
 # MySQL 原生一键安装（Windows）
-# 远程执行（以管理员身份打开 PowerShell）: irm https://raw.githubusercontent.com/<owner>/mysql-install/main/scripts/install.ps1 | iex
+# 远程执行（以管理员身份打开 PowerShell）: irm https://raw.githubusercontent.com/AM-QAQ/mysql-install/main/scripts/install.ps1 | iex
 # 可选环境变量: $env:MYSQL_ROOT_PASSWORD（默认 mysql123456）  $env:MYSQL_VERSION（默认自动获取 9.7 LTS 最新版）  $env:MYSQL_DOWNLOAD_URL  $env:MYSQL_HOME（默认 C:\mysql）
 & {
   $ErrorActionPreference = 'Stop'

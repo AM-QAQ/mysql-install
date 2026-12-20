@@ -9,13 +9,13 @@
 Linux / macOS：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<owner>/mysql-install/main/scripts/install-docker.sh | bash
+curl -fsSL https://raw.githubusercontent.com/AM-QAQ/mysql-install/main/scripts/install-docker.sh | bash
 ```
 
 Windows（PowerShell）：
 
 ```powershell
-irm https://raw.githubusercontent.com/<owner>/mysql-install/main/scripts/install-docker.ps1 | iex
+irm https://raw.githubusercontent.com/AM-QAQ/mysql-install/main/scripts/install-docker.ps1 | iex
 ```
 
 ### 方式 B：原生一键安装
@@ -23,22 +23,22 @@ irm https://raw.githubusercontent.com/<owner>/mysql-install/main/scripts/install
 Windows（以**管理员身份**打开 PowerShell）：
 
 ```powershell
-irm https://raw.githubusercontent.com/<owner>/mysql-install/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/AM-QAQ/mysql-install/main/scripts/install.ps1 | iex
 ```
 
 macOS：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<owner>/mysql-install/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/AM-QAQ/mysql-install/main/scripts/install.sh | bash
 ```
 
 Linux：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<owner>/mysql-install/main/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/AM-QAQ/mysql-install/main/scripts/install.sh | sudo bash
 ```
 
-> 将 `<owner>` 替换为发布后的 GitHub 用户名。默认 root 密码为 `mysql123456`，可用环境变量 `MYSQL_ROOT_PASSWORD` 修改。
+> 默认 root 密码为 `mysql123456`，可用环境变量 `MYSQL_ROOT_PASSWORD` 修改。
 
 ---
 
