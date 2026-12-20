@@ -1,6 +1,6 @@
 # MySQL 原生一键安装（Windows）
 # 远程执行（以管理员身份打开 PowerShell）: irm https://raw.githubusercontent.com/AM-QAQ/mysql-install/main/scripts/install.ps1 | iex
-# 可选环境变量: $env:MYSQL_ROOT_PASSWORD（默认 mysql123456）  $env:MYSQL_VERSION（默认自动获取 9.7 LTS 最新版）  $env:MYSQL_DOWNLOAD_URL  $env:MYSQL_HOME（默认 C:\mysql）
+# 可选环境变量: $env:MYSQL_ROOT_PASSWORD（默认随机生成）  $env:MYSQL_VERSION（默认自动获取 9.7 LTS 最新版）  $env:MYSQL_DOWNLOAD_URL  $env:MYSQL_HOME（默认 C:\mysql）
 & {
   $ErrorActionPreference = 'Stop'
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -12,9 +12,27 @@
   if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Die '请以管理员身份打开 PowerShell 后再运行本脚本'
   }
-
-  $rootPwd = if ($env:MYSQL_ROOT_PASSWORD) { $env:MYSQL_ROOT_PASSWORD } else { 'mysql123456' }
   $mysqlHome = if ($env:MYSQL_HOME) { $env:MYSQL_HOME } else { 'C:\mysql' }
+  if ((Get-Service -Name 'MySQL*','MariaDB*' -ErrorAction SilentlyContinue) -or
+      (Get-Command mysqld.exe -ErrorAction SilentlyContinue) -or
+      (Test-Path -LiteralPath $mysqlHome) -or (Test-Path "$env:ProgramData\MySQL\MySQL Server*")) {
+    Die '检测到 MySQL 服务或目录，已停止。请先检查原来的安装。'
+  }
+  if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains 3306) {
+    Die '端口 3306 已被占用，请确认是否装过 MySQL。'
+  }
+  $ProgressPreference = 'SilentlyContinue'
+  $tempDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $tempDir | Out-Null
+
+  function New-Password {
+    $buf = New-Object byte[] 18
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($buf) } finally { $rng.Dispose() }
+    'Aa7!' + [Convert]::ToBase64String($buf)
+  }
+  $rootPwd = if ($env:MYSQL_ROOT_PASSWORD) { $env:MYSQL_ROOT_PASSWORD } else { New-Password }
+  if ($rootPwd -notmatch '^[a-z0-9_@%+=!.,:/-]+\z') { Die '自定义密码请使用字母、数字或 _@%+=!.,:/-' }
 
   function Get-File($urls, $out) {
     foreach ($u in $urls) {
@@ -27,18 +45,20 @@
     Die "安装包下载失败"
   }
 
-  # 1. Visual C++ 运行库（MySQL 运行依赖）
+  # Visual C++ 运行库（MySQL 运行依赖）
   $vcInstalled = (Test-Path 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64') -and ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64').Installed -eq 1)
   if (-not $vcInstalled) {
     Info '安装 Microsoft Visual C++ 运行库'
-    $vc = Join-Path $env:TEMP 'vc_redist.x64.exe'
+    $vc = Join-Path $tempDir 'vc_redist.x64.exe'
     Get-File @('https://aka.ms/vs/17/release/vc_redist.x64.exe') $vc
-    Start-Process -FilePath $vc -ArgumentList '/install','/quiet','/norestart' -Wait
+    Start-Process -FilePath $vc -ArgumentList '/install','/quiet','/norestart' -Wait -PassThru | ForEach-Object {
+      if ($_.ExitCode -notin 0,1638,3010) { Die 'Visual C++ 运行库安装失败' }
+    }
   } else {
     Info 'Visual C++ 运行库已安装'
   }
 
-  # 2. 确定版本并下载 ZIP 免安装包
+  # 确定版本并下载 ZIP 免安装包
   $series = '9.7'
   $version = $env:MYSQL_VERSION
   if (-not $version) {
@@ -48,7 +68,7 @@
     } catch { $version = $null }
     if (-not $version) { $version = '9.7.4' }
   }
-  $zip = Join-Path $env:TEMP "mysql-$version-winx64.zip"
+  $zip = Join-Path $tempDir "mysql-$version-winx64.zip"
   if ($env:MYSQL_DOWNLOAD_URL) {
     $urls = @($env:MYSQL_DOWNLOAD_URL)
   } else {
@@ -59,22 +79,17 @@
   }
   if (-not ((Test-Path $zip) -and ((Get-Item $zip).Length -gt 1MB))) { Get-File $urls $zip }
 
-  # 3. 解压到安装目录
-  if (Get-Service -Name 'MySQL' -ErrorAction SilentlyContinue) {
-    Info '检测到已有 MySQL 服务，先停止'
-    Stop-Service -Name 'MySQL' -Force -ErrorAction SilentlyContinue
-  }
   Info "解压到 $mysqlHome"
-  $stage = Join-Path $env:TEMP 'mysql-extract'
-  if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+  $stage = Join-Path $tempDir 'files'
   Expand-Archive -Path $zip -DestinationPath $stage -Force
   $inner = Get-ChildItem $stage -Directory | Select-Object -First 1
-  if (-not (Test-Path $mysqlHome)) { New-Item -ItemType Directory -Path $mysqlHome | Out-Null }
+  if (-not $inner -or -not (Test-Path (Join-Path $inner.FullName 'bin\mysqld.exe'))) { Die '安装包不完整' }
+  New-Item -ItemType Directory -Path $mysqlHome | Out-Null
   Copy-Item -Path (Join-Path $inner.FullName '*') -Destination $mysqlHome -Recurse -Force
   $bin = Join-Path $mysqlHome 'bin'
   $data = Join-Path $mysqlHome 'data'
 
-  # 4. 写入配置文件
+  # 写入配置文件
   $iniPath = Join-Path $mysqlHome 'my.ini'
   $basedirIni = $mysqlHome -replace '\\', '/'
   $dataIni = $data -replace '\\', '/'
@@ -83,6 +98,8 @@
 basedir=$basedirIni
 datadir=$dataIni
 port=3306
+bind-address=127.0.0.1
+mysqlx-bind-address=127.0.0.1
 character-set-server=utf8mb4
 collation-server=utf8mb4_unicode_ci
 
@@ -90,42 +107,38 @@ collation-server=utf8mb4_unicode_ci
 default-character-set=utf8mb4
 "@ | Set-Content -Path $iniPath -Encoding ASCII
 
-  # 5. 初始化数据目录（root 初始为空密码）
-  if (-not (Test-Path (Join-Path $data 'mysql'))) {
-    Info '初始化数据目录'
-    & (Join-Path $bin 'mysqld.exe') --defaults-file="$iniPath" --initialize-insecure --console
-    if ($LASTEXITCODE -ne 0) { Die '初始化失败' }
-  } else {
-    Info '数据目录已存在，跳过初始化'
-  }
+  $server = Join-Path $bin 'mysqld.exe'
+  $client = Join-Path $bin 'mysql.exe'
+  Info '正在初始化数据库...'
+  & $server "--defaults-file=$iniPath" --initialize-insecure --console
+  if ($LASTEXITCODE) { Die '初始化失败，请检查 data 目录的错误日志' }
+  & $server --install MySQL "--defaults-file=$iniPath"
+  if ($LASTEXITCODE) { Die '注册 MySQL 服务失败' }
+  Start-Service MySQL
+  $previous = $env:MYSQL_PWD
+  try {
+    $env:MYSQL_PWD = $null
+    $ready = $false
+    for ($i = 0; $i -lt 30; $i++) {
+      $ErrorActionPreference = 'Continue'
+      $result = & $client --no-defaults -u root -Nse 'SELECT 1' 2>$null
+      $ErrorActionPreference = 'Stop'
+      if ($LASTEXITCODE -eq 0 -and "$result" -eq '1') { $ready = $true; break }
+      Start-Sleep -Seconds 2
+    }
+    if (-not $ready) { Die '服务未就绪，请检查 data 目录中的错误日志' }
+    "ALTER USER 'root'@'localhost' IDENTIFIED BY '$rootPwd';" | & $client --no-defaults -u root
+    if ($LASTEXITCODE) { Die '设置密码失败' }
+    $env:MYSQL_PWD = $rootPwd
+    $answer = & $client --no-defaults -u root -Nse 'SELECT 1'
+    if ($LASTEXITCODE -ne 0 -or "$answer" -ne '1') { Die 'MySQL 登录验证失败' }
+  } catch {
+    Stop-Service MySQL -ErrorAction SilentlyContinue
+    throw
+  } finally { $env:MYSQL_PWD = $previous }
+  Write-Host "MySQL 安装成功！用户 root，密码：$rootPwd（请立即保存）"
 
-  # 6. 安装并启动 Windows 服务
-  if (-not (Get-Service -Name 'MySQL' -ErrorAction SilentlyContinue)) {
-    Info '注册 Windows 服务 MySQL'
-    & (Join-Path $bin 'mysqld.exe') --install MySQL --defaults-file="$iniPath"
-  }
-  Set-Service -Name 'MySQL' -StartupType Automatic
-  if ((Get-Service -Name 'MySQL').Status -ne 'Running') { Start-Service -Name 'MySQL' }
-
-  # 7. 设置 root 密码
-  Info '等待服务就绪并设置 root 密码'
-  $mysql = Join-Path $bin 'mysql.exe'
-  $ready = $false
-  for ($i = 0; $i -lt 30; $i++) {
-    & (Join-Path $bin 'mysqladmin.exe') ping --silent 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) { $ready = $true; break }
-    Start-Sleep -Seconds 2
-  }
-  if (-not $ready) { Die 'MySQL 服务未能启动，请查看 data 目录下的 .err 日志' }
-  $escaped = $rootPwd -replace "\\", "\\\\" -replace "'", "\\'"
-  $sql = "ALTER USER 'root'@'localhost' IDENTIFIED BY '$escaped';"
-  & $mysql -u root --connect-expired-password -e $sql 2>$null
-  if ($LASTEXITCODE -ne 0) {
-    & $mysql -u root "-p$rootPwd" -e 'SELECT 1;' 2>$null
-    if ($LASTEXITCODE -ne 0) { Die '设置 root 密码失败（可能已设置过其他密码）' }
-  }
-
-  # 8. 加入系统 PATH
+  # 加入系统 PATH
   $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
   if (($machinePath -split ';') -notcontains $bin) {
     [Environment]::SetEnvironmentVariable('Path', ($machinePath.TrimEnd(';') + ';' + $bin), 'Machine')
@@ -133,15 +146,7 @@ default-character-set=utf8mb4
   }
   $env:Path = $env:Path + ';' + $bin
 
-  & $mysql --version
-  Write-Host ''
-  Write-Host '==================== MySQL 安装完成 ===================='
-  Write-Host "  安装目录 : $mysqlHome"
-  Write-Host '  地址     : 127.0.0.1:3306'
-  Write-Host '  用户     : root'
-  Write-Host "  密码     : $rootPwd"
-  Write-Host '  服务     : MySQL（开机自动启动）'
-  Write-Host ''
-  Write-Host '  登录     : mysql -u root -p   （请新开一个终端）'
-  Write-Host '========================================================'
+  if ((Split-Path -Parent $tempDir) -eq $env:TEMP.TrimEnd('\') -and (Split-Path -Leaf $tempDir) -match '^[a-f0-9]{32}$') {
+    Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
 }

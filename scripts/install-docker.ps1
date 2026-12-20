@@ -1,79 +1,81 @@
-# MySQL Docker 一键安装（Windows）
-# 远程执行: irm https://raw.githubusercontent.com/AM-QAQ/mysql-install/main/scripts/install-docker.ps1 | iex
-# 可选环境变量见下方默认值；如需 Docker 镜像加速，请在 Docker Desktop 设置中配置
+# 首次安装 MySQL（Docker Desktop）
 & {
   $ErrorActionPreference = 'Stop'
-  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-
-  function Info($m) { Write-Host "[MySQL] $m" -ForegroundColor Green }
-  function Die($m)  { Write-Host "[MySQL] 错误: $m" -ForegroundColor Red; throw $m }
-
-  $port = if ($env:MYSQL_PORT) { $env:MYSQL_PORT } else { '3306' }
-  $rootPwd = if ($env:MYSQL_ROOT_PASSWORD) { $env:MYSQL_ROOT_PASSWORD } else { 'mysql123456' }
-  $db = if ($env:MYSQL_DATABASE) { $env:MYSQL_DATABASE } else { 'mydb' }
-  $image = if ($env:MYSQL_IMAGE) { $env:MYSQL_IMAGE } else { 'mysql:9.7' }
-  $workdir = if ($env:MYSQL_DOCKER_DIR) { $env:MYSQL_DOCKER_DIR } else { Join-Path $HOME 'mysql-docker' }
-
-  if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    Die '未检测到 docker。请先安装 Docker Desktop：参见 docker-install 仓库（https://github.com/AM-QAQ/docker-install）'
+  function New-Password {
+    $buf = New-Object byte[] 18
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($buf) } finally { $rng.Dispose() }
+    'Aa7!' + [Convert]::ToBase64String($buf)
   }
+  $port = if ($env:MYSQL_PORT) { $env:MYSQL_PORT } else { '3306' }
+  $image = if ($env:MYSQL_IMAGE) { $env:MYSQL_IMAGE } else { 'mysql:9.7' }
+  $work = if ($env:MYSQL_DOCKER_DIR) { $env:MYSQL_DOCKER_DIR } else { Join-Path $HOME 'mysql-docker' }
+  $password = if ($env:MYSQL_ROOT_PASSWORD) { $env:MYSQL_ROOT_PASSWORD } else { New-Password }
+  if ($port -notmatch '^[1-9][0-9]{0,4}\z' -or [int]$port -gt 65535) { throw '端口应为 1 到 65535' }
+  if ($image -notmatch '^[a-z0-9._/:@-]+\z') { throw '镜像名无效' }
+  if ($password -notmatch '^[a-z0-9_@%+=!.,:/-]+\z') { throw '自定义密码请使用字母、数字或 _@%+=!.,:/-' }
+  $extra = if ($env:MYSQL_DATABASE) { $env:MYSQL_DATABASE } else { 'mydb' }
+  if ($extra -notmatch '^[a-z0-9_-]+\z') { throw 'MYSQL_DATABASE 只能包含字母、数字、下划线和短横线' }
+
+  if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw '请先安装 Docker Desktop：https://github.com/AM-QAQ/docker-install' }
   docker compose version *> $null
-  if ($LASTEXITCODE -ne 0) { Die '未检测到 docker compose。请先安装 Docker Desktop：参见 docker-install 仓库（https://github.com/AM-QAQ/docker-install）' }
+  if ($LASTEXITCODE) { throw '请先安装 Docker Compose' }
   docker info *> $null
-  if ($LASTEXITCODE -ne 0) { Die 'Docker 未运行。请先启动 Docker Desktop，待其显示运行中后再执行本脚本' }
+  if ($LASTEXITCODE) { throw '请启动 Docker Desktop，等待启动完成后再试' }
+  if (Test-Path -LiteralPath $work) { throw "已有目录 $work，已停止以保留原有配置。" }
+  $names = docker ps -a --format '{{.Names}}'
+  if ($LASTEXITCODE) { throw '无法检查容器' }
+  $volumes = docker volume ls -q
+  if ($LASTEXITCODE) { throw '无法检查数据卷' }
+  if ($names -contains 'mysql' -or $volumes -contains 'am-mysql_data') { throw '已有 MySQL 容器或数据卷，已停止，未覆盖。' }
+  if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains [int]$port) {
+    throw "端口 $port 已被占用，请先检查原来的安装。"
+  }
+  Write-Host "正在下载 $image，首次下载可能需要几分钟..."
+  if (-not (docker image ls -q $image)) {
+    docker pull $image
+    if ($LASTEXITCODE) { throw '镜像下载失败，请检查网络后重试' }
+  }
 
-  Info "创建工作目录: $workdir"
-  New-Item -ItemType Directory -Force -Path (Join-Path $workdir 'data') | Out-Null
-
-  @("MYSQL_PORT=$port", "MYSQL_ROOT_PASSWORD=$rootPwd", "MYSQL_DATABASE=$db", "MYSQL_IMAGE=$image") | Set-Content -Path (Join-Path $workdir '.env') -Encoding ASCII
-
-  @'
+  New-Item -ItemType Directory -Path $work | Out-Null
+  Push-Location -LiteralPath $work
+  try {
+    @("MYSQL_PORT=$port", "MYSQL_IMAGE=$image", "MYSQL_ROOT_PASSWORD=$password", "MYSQL_DATABASE=$extra") | Set-Content -LiteralPath .env -Encoding ASCII
+    @'
+name: am-mysql
 services:
   mysql:
-    image: ${MYSQL_IMAGE:-mysql:9.7}
+    image: ${MYSQL_IMAGE:?}
     container_name: mysql
     restart: unless-stopped
     ports:
-      - "${MYSQL_PORT:-3306}:3306"
+      - "127.0.0.1:${MYSQL_PORT:?}:3306"
+    volumes:
+      - data:/var/lib/mysql
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-mysql123456}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-mydb}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?}
       TZ: Asia/Shanghai
     command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
-    volumes:
-      - ./data:/var/lib/mysql
-'@ | Set-Content -Path (Join-Path $workdir 'docker-compose.yml') -Encoding ASCII
-
-  Info "拉取镜像并启动容器"
-  Push-Location $workdir
-  try {
-    docker compose up -d
-    if ($LASTEXITCODE -ne 0) { Die 'docker compose up 失败' }
+volumes:
+  data:
+'@ | Set-Content -LiteralPath docker-compose.yml -Encoding ASCII
+    docker compose -p am-mysql --env-file .env -f docker-compose.yml up -d --no-recreate
+    if ($LASTEXITCODE) { throw "启动失败，请检查 $port 端口是否被占用。配置保存在 $work" }
   } finally { Pop-Location }
 
-  Info '等待 MySQL 启动...'
-  $ok = $false
-  for ($i = 0; $i -lt 45; $i++) {
-    docker exec mysql mysqladmin ping -h 127.0.0.1 -uroot "-p$rootPwd" --silent *> $null
-    if ($LASTEXITCODE -eq 0) { $ok = $true }
-    if ($ok) { break }
+  Write-Host '正在验证连接...'
+  for ($i = 0; $i -lt 60; $i++) {
+    $ErrorActionPreference = 'Continue'
+    $result = docker exec mysql sh -c 'echo SELECT 1 | mysql -h127.0.0.1 -uroot -p$MYSQL_ROOT_PASSWORD -Ns' 2>$null
+    $ErrorActionPreference = 'Stop'
+    if ($LASTEXITCODE -eq 0 -and "$result".Trim() -eq '1') {
+      Write-Host "MySQL 安装成功！地址 127.0.0.1:$port，用户 root"
+      Write-Host "密码：$password（请保存，仅供自己使用）"
+      Write-Host "配置与密码保存在 $work\.env"
+      return
+    }
     Start-Sleep -Seconds 2
   }
-  $state = (docker inspect -f '{{.State.Status}}' mysql 2>$null)
-  if ($state -ne 'running') { Die "容器未运行（状态: $state），请查看日志: docker logs mysql" }
-  if (-not $ok) { Info '容器已运行，但服务仍在初始化，稍后再试连接' }
-
-  Write-Host ''
-  Write-Host '==================== MySQL (Docker) 安装完成 ===================='
-  Write-Host "  容器状态 : $state"
-  Write-Host "  工作目录 : $workdir   （数据保存在 $workdir\data）"
-  Write-Host "  地址     : 127.0.0.1:$port"
-  Write-Host '  用户     : root'
-  Write-Host "  密码     : $rootPwd"
-  Write-Host "  数据库   : $db"
-  Write-Host ''
-  Write-Host '  进入命令行: docker exec -it mysql mysql -uroot -p'
-  Write-Host ''
-  Write-Host "  停止 / 启动: cd $workdir; docker compose stop   或   docker compose start"
-  Write-Host '=================================================================='
+  throw "连接验证未通过。请运行 docker logs mysql 查看原因。配置保存在 $work"
 }
