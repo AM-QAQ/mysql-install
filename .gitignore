@@ -1,0 +1,14 @@
+# 下载的安装包与临时文件
+dist/
+*.exe
+*.dmg
+*.tgz
+SHA256SUMS.txt
+get-docker.sh
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp

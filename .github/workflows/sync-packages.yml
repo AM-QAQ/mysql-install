@@ -1,0 +1,154 @@
+name: 同步 MySQL 官方安装包
+
+on:
+  schedule:
+    # 每周一 02:00 UTC = 北京时间 10:00
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '即使该版本的 Release 已存在，也重新下载并覆盖上传'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-mysql-packages
+  cancel-in-progress: false
+
+env:
+  SERIES: '9.7'   # MySQL LTS 系列
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FORCE: ${{ inputs.force || false }}
+    steps:
+      - name: 检查官方下载地址是否可用
+        run: |
+          set -euo pipefail
+          check() {
+            local url="$1" code
+            code="$(curl -sIL -o /dev/null -w '%{http_code}' --retry 3 --max-time 60 "$url")"
+            if [ "$code" != "200" ]; then
+              echo "::error::官方地址不可用 ($code): $url"
+              exit 1
+            fi
+            echo "OK  $code  $url"
+          }
+          check 'https://repo.mysql.com/apt/ubuntu/pool/mysql-9.7-lts/m/mysql-community/'
+          check 'https://repo.mysql.com/mysql-apt-config.deb'
+          check 'https://endoflife.date/api/mysql.json'
+
+      - name: 识别最新版本号
+        id: ver
+        run: |
+          set -euo pipefail
+          # 候选版本：endoflife.date 记录的最新版 + MySQL 官方 APT 软件源目录中的版本，从新到旧逐个探测
+          candidates="$(
+            {
+              curl -fsSL --retry 3 https://endoflife.date/api/mysql.json \
+                | python3 -c "import json,sys; s=sys.argv[1]; [print(x['latest']) for x in json.load(sys.stdin) if x['cycle']==s]" "$SERIES" || true
+              curl -fsSL --retry 3 "https://repo.mysql.com/apt/ubuntu/pool/mysql-${SERIES}-lts/m/mysql-community/" \
+                | grep -oE 'mysql-server_[0-9.]+-' | sed -E 's/mysql-server_(.*)-/\1/' || true
+            } | grep -E "^${SERIES}\." | sort -Vu | sort -Vr
+          )"
+          echo "候选版本:"; echo "$candidates"
+
+          exists() { [ "$(curl -sIL -o /dev/null -w '%{http_code}' --max-time 60 "$1")" = "200" ]; }
+          version=""
+          for v in $candidates; do
+            base="https://cdn.mysql.com/Downloads/MySQL-${SERIES}/mysql-${v}"
+            if exists "$base-winx64.msi" && exists "$base-winx64.zip" \
+               && exists "$base-macos15-arm64.dmg" && exists "$base-macos15-x86_64.dmg"; then
+              version="$v"; break
+            fi
+            echo "跳过 $v：Windows / macOS 安装包不齐全"
+          done
+          if [ -z "$version" ]; then
+            echo "::error::未能确定可用的 MySQL ${SERIES} 版本"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=mysql-$version" >> "$GITHUB_OUTPUT"
+          echo "MySQL $version"
+
+      - name: 若该版本已同步则跳过
+        id: gate
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "$FORCE" = "true" ]; then
+              echo "Release $TAG 已存在，force=true，将覆盖已有文件"
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "skip=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "Release $TAG 已存在，本次跳过"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 下载官方安装包
+        if: steps.gate.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          base="https://cdn.mysql.com/Downloads/MySQL-${SERIES}/mysql-${VERSION}"
+          dl() { curl -fL --retry 3 --retry-delay 5 -o "dist/$2" "$1"; }
+          dl "$base-winx64.msi"          "mysql-windows-x86_64.msi"
+          dl "$base-winx64.zip"          "mysql-windows-x86_64.zip"
+          dl "$base-macos15-arm64.dmg"   "mysql-macos-apple-silicon.dmg"
+          dl "$base-macos15-x86_64.dmg"  "mysql-macos-intel.dmg"
+          dl 'https://repo.mysql.com/mysql-apt-config.deb' 'mysql-apt-config.deb'
+          cd dist
+          sha256sum -- * > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: 发布到 GitHub Releases
+        if: steps.gate.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          EXISTS: ${{ steps.gate.outputs.exists }}
+        run: |
+          set -euo pipefail
+          notes="release-notes.md"
+          {
+            echo "## MySQL 官方安装包镜像"
+            echo
+            echo "- MySQL Community Server：**${VERSION}**（${SERIES} LTS）"
+            echo "- 同步时间：$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')（北京时间）"
+            echo
+            echo "| 系统 | 安装包 | 文件 |"
+            echo "| --- | --- | --- |"
+            echo "| Windows | MSI 安装程序 x86_64 | mysql-windows-x86_64.msi |"
+            echo "| Windows | ZIP 免安装版 x86_64 | mysql-windows-x86_64.zip |"
+            echo "| macOS | Apple Silicon（M 系列） | mysql-macos-apple-silicon.dmg |"
+            echo "| macOS | Intel | mysql-macos-intel.dmg |"
+            echo "| Linux | APT 软件源配置包 | mysql-apt-config.deb |"
+            echo
+            echo "所有文件均由 GitHub Actions 从 MySQL 官方地址自动下载，SHA-256 校验值见 **SHA256SUMS.txt**。"
+            echo "安装步骤请阅读仓库 README。"
+          } > "$notes"
+
+          if [ "$EXISTS" = "true" ]; then
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes" --latest
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+              --title "MySQL $VERSION" \
+              --notes-file "$notes" --latest
+          fi
