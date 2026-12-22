@@ -2,7 +2,7 @@ name: 同步 MySQL 官方安装包
 
 on:
   schedule:
-    # 每两周（每月 1 日、15 日北京时间 10:00）检查官方版本
+    # 每月两次检查官方版本（1 日、15 日北京时间 10:00）
     - cron: '0 2 1,15 * *'
   workflow_dispatch:
     inputs:
